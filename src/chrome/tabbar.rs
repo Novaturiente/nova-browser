@@ -137,6 +137,8 @@ mod imp {
         pub(super) order: RefCell<Vec<u64>>,
         pub(super) tabs: RefCell<HashMap<u64, Rc<TabW>>>,
         pub(super) vertical: Cell<bool>,
+        /// `tabs.collapsed`: a vertical bar shows icon-only tabs
+        pub(super) collapsed: Cell<bool>,
         pub(super) size: Cell<(i32, i32)>,
         pub(super) layout_key: RefCell<String>,
         pub(super) offset: Cell<f64>,
@@ -333,7 +335,7 @@ impl Strip {
                 n if n < 0 => none,
                 n => n as f64,
             };
-            let circles: Vec<bool> = items.iter().map(|(_, t)| is_circle(&t.item.borrow(), false)).collect();
+            let circles: Vec<bool> = items.iter().map(|(_, t)| is_circle(&t.item.borrow(), false, false)).collect();
             let circle = (h as f64 - 2.0 * GAP).max(1.0);
             slots(&circles, w as f64, circle, px("tabs.min_width", 0.0).min(w as f64), px("tabs.max_width", f64::INFINITY))
         };
@@ -385,10 +387,20 @@ impl Strip {
         }
     }
 
+    fn set_collapsed(&self, c: bool) {
+        if self.imp().collapsed.replace(c) != c && self.imp().applied.get() {
+            // re-run the tabs' classes and layout with their current items
+            let items: Vec<TabItem> =
+                self.imp().order.borrow().iter().filter_map(|k| Some(self.tab(*k)?.item.borrow().clone())).collect();
+            self.apply(&items);
+        }
+    }
+
     fn apply(&self, items: &[TabItem]) {
         let imp = self.imp();
         let first = !imp.applied.replace(true);
         let vertical = imp.vertical.get();
+        let collapsed = vertical && imp.collapsed.get();
         let mut added = Vec::new();
         let xalign = match config::get().str("tabs.title.alignment").as_str() {
             "center" => 0.5,
@@ -405,7 +417,7 @@ impl Strip {
                     t
                 }
             };
-            update_tab(&t, it, i, vertical, xalign);
+            update_tab(&t, it, i, vertical, collapsed, xalign);
         }
         // gone: shrink out where they stand, then drop
         let live: Vec<u64> = items.iter().map(|t| t.key).collect();
@@ -436,7 +448,7 @@ impl Strip {
         let key = items
             .iter()
             // the active tab too: switching scrolls it into view
-            .map(|t| format!("{}:{}:{}", t.key, is_circle(t, vertical), t.active))
+            .map(|t| format!("{}:{}:{}", t.key, is_circle(t, vertical, collapsed), t.active))
             .collect::<Vec<_>>()
             .join(",");
         let changed = imp.layout_key.replace(key.clone()) != key;
@@ -734,13 +746,14 @@ impl Strip {
     }
 }
 
-/// A pinned tab that isn't the active one shows as an icon-only circle (horizontal bar).
-fn is_circle(t: &TabItem, vertical: bool) -> bool {
-    t.pinned && !t.active && !vertical
+/// Icon-only tab: every tab of a collapsed vertical bar, or a pinned tab that isn't the
+/// active one in a horizontal bar.
+fn is_circle(t: &TabItem, vertical: bool, collapsed: bool) -> bool {
+    if vertical { collapsed } else { t.pinned && !t.active }
 }
 
-fn update_tab(t: &TabW, it: &TabItem, index: usize, vertical: bool, xalign: f32) {
-    let circle = is_circle(it, vertical);
+fn update_tab(t: &TabW, it: &TabItem, index: usize, vertical: bool, collapsed: bool, xalign: f32) {
+    let circle = is_circle(it, vertical, collapsed);
     let mut classes = vec!["t"];
     for (on, c) in [
         (it.active, "a"),
@@ -765,19 +778,21 @@ fn update_tab(t: &TabW, it: &TabItem, index: usize, vertical: bool, xalign: f32)
         t.icon.set_paintable(it.icon.as_ref());
         t.icon_src.replace(it.icon.clone());
     }
-    let mut old = t.item.borrow_mut();
-    if old.label != it.label {
-        t.label.set_label(&it.label);
-    }
     let has_icon = it.icon.is_some();
+    // collapsed bar, no favicon: the tab number instead of a clipped title
+    let text = if circle && vertical && !has_icon { (index + 1).to_string() } else { it.label.clone() };
+    if t.label.label() != text {
+        t.label.set_label(&text);
+    }
+    let mut old = t.item.borrow_mut();
     t.spin.set_visible(it.loading && !it.crashed);
     t.icon.set_visible(has_icon && !(it.loading && !it.crashed));
     // circles: icon (or spinner) only, centred; nothing to show: the clipped label (HTML)
     t.label.set_visible(!circle || !(has_icon || it.loading));
-    t.close.set_visible(!it.pinned);
+    t.close.set_visible(!it.pinned && !circle);
     t.icon.set_hexpand(circle);
     t.spin.set_hexpand(circle);
-    t.label.set_xalign(xalign);
+    t.label.set_xalign(if circle { 0.5 } else { xalign });
     *old = it.clone();
 }
 
@@ -875,6 +890,17 @@ impl TabBar {
         i.info.set_margin_bottom(if vertical { 6 } else { 0 });
         i.progress.set_valign(if vertical { gtk::Align::Start } else { gtk::Align::End });
         i.strip.set_vertical(vertical);
+    }
+
+    /// `tabs.collapsed`: icon-only tabs when vertical; the window sets the bar's width.
+    pub fn set_collapsed(&self, collapsed: bool) {
+        let i = &self.0;
+        // text pills would hold the narrow bar open at their natural width
+        i.profile.set_ellipsize(if collapsed { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None });
+        for l in [&i.profile, &i.keys, &i.dl, &i.mode] {
+            l.set_max_width_chars(if collapsed { 2 } else { -1 });
+        }
+        i.strip.set_collapsed(collapsed);
     }
 
     pub fn apply(&self, tabs: &[TabItem], status: &Status) {

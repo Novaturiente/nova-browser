@@ -1937,7 +1937,13 @@ fn apply_layout() {
         outer.append(&tabbar);
         outer.append(&content);
     }
-    if vertical {
+    if vertical && cfg.bool("tabs.collapsed") {
+        // icon-only tabs: one pill height plus the strip's 6 px side margins (chrome/tabbar.rs)
+        let w = (theme::bar_height(&cfg, "fonts.tabs.selected", "tabs.padding") + 12).max(40);
+        tabbar.set_size_request(w, -1);
+        tabbar.set_vexpand(true);
+        tabbar.set_hexpand(false);
+    } else if vertical {
         let ww = window.width().max(window.default_width());
         let w = match cfg.get("tabs.width") {
             Value::String(p) => p
@@ -1982,7 +1988,9 @@ fn push_theme() {
     let cfg = config::get();
     chrome::style::apply(&theme::vars(&cfg));
     if let Some(c) = chrome() {
-        c.tabbar.set_vertical(matches!(cfg.str("tabs.position").as_str(), "left" | "right"));
+        let vertical = matches!(cfg.str("tabs.position").as_str(), "left" | "right");
+        c.tabbar.set_vertical(vertical);
+        c.tabbar.set_collapsed(vertical && cfg.bool("tabs.collapsed"));
     }
 }
 

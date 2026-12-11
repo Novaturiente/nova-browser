@@ -366,6 +366,15 @@ Width of the vertical tab bar, as a percentage of the window.
 - Type: percent
 - Default: `"\"15%\""`
 
+### `tabs.collapsed`
+
+Vertical tab bar (`tabs.position` left/right) shows only each tab's favicon (or its
+number when it has none), like Zen's collapsed sidebar. Hover a tab for its title.
+`<Space>tc` toggles it and saves the choice.
+
+- Type: bool
+- Default: `"false"`
+
 ### `tabs.min_width`
 
 Minimum tab width in px (horizontal tabs). `-1` = automatic.

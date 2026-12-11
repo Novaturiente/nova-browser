@@ -164,6 +164,7 @@ the other browser's typed counts along.
 |---|---|---|
 | `<Space>td` | Toggle dark mode for this site | `dark-toggle` |
 | `<Space>th` | Toggle HTTPS-only for this site | `https-toggle` |
+| `<Space>tc` | Collapse/expand the vertical tab bar (icons only) | `config-cycle tabs.collapsed true false` |
 | `Sp` | Fill the best matching login from your password manager (also into a field the popup missed) | `password-fill` |
 | `<Space>po` | Fill the one-time (TOTP) code | `password-fill --otp` |
 
