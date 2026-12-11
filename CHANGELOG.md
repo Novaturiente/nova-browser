@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.24 (2026-12-11)
+
+- Hovering a background tab shows a preview of its page (the last frame it
+  drew) above the title and URL.
+- Favicons: every icon a page lists is tried in turn, so a broken first icon no
+  longer leaves the tab blank; a page without a working icon no longer keeps the
+  previous page's icon, and a slow download can't overwrite the newer one.
+
 ## 0.1.23 (2026-12-11)
 
 - Vertical tabs (`tabs.position` left/right) can collapse to icons only, like
