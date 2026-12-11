@@ -54,6 +54,8 @@ struct Tab {
     /// `tex` is it decoded once, for the tab bar.
     icon: String,
     tex: Option<gtk::gdk::Texture>,
+    /// The page's latest icon candidates: a download for an older list is stale.
+    icon_src: Vec<String>,
     /// Unique per tab (browser ids change on hibernation); `opener` is the key of the
     /// tab whose page opened this one (0 = none), so related tabs stack after it.
     key: u64,
@@ -488,6 +490,7 @@ fn add_tab(page: Page, url: String, title: String, foreground: bool, opener: Opt
             frozen: false,
             icon: String::new(),
             tex: None,
+            icon_src: Vec::new(),
             typed: TYPED_NEXT.get(),
             fresh: true,
             key: TAB_KEY.get(),
@@ -944,8 +947,16 @@ pub fn set_title(browser: &Browser, title: String) {
     });
 }
 
-pub fn set_favicon(browser: &Browser, icon: String) {
+pub fn set_favicon_candidates(browser: &Browser, urls: Vec<String>) {
+    update(browser, |t| t.icon_src = urls);
+}
+
+/// `icon` empty = every candidate failed: drop the previous page's icon.
+pub fn set_favicon(browser: &Browser, src: &[String], icon: String) {
     update(browser, |t| {
+        if t.icon_src != src {
+            return;
+        }
         t.tex = chrome::texture_from_data_url(&icon);
         t.icon = icon;
     });
