@@ -167,6 +167,11 @@ the other browser's typed counts along.
 | `<Space>tc` | Collapse/expand the vertical tab bar (icons only) | `config-cycle tabs.collapsed true false` |
 | `Sp` | Fill the best matching login from your password manager (also into a field the popup missed) | `password-fill` |
 | `<Space>po` | Fill the one-time (TOTP) code | `password-fill --otp` |
+| `<Space>sv` | Split with the next tab, side by side | `split` |
+| `<Space>ss` | Split with the next tab, stacked | `split -s` |
+| `<Space>sx` | Unsplit | `unsplit` |
+| `<Space>so` | Focus the other side of the split | `split-focus` |
+| `<Space>sr` | Swap the split's sides | `split-swap` |
 
 ### Modes and the rest
 

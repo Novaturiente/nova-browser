@@ -53,6 +53,26 @@ If a tab's renderer crashes, the tab shows a crash page; press `r` to reload.
 If a page stops responding for a while, the tab bar asks *"This page isn't
 responding. Kill it?"* Press `y` to end it (then `r` reloads) or `n` to keep waiting.
 
+### Split view
+
+Two tabs can share the page area, side by side or stacked. In the tab bar they
+become one joined pill; click either half to focus that side.
+
+- **Keys:** `<Space>sv` splits the tab with the next one (`:split [index]`),
+  `<Space>ss` stacks them (`:split -s`), `<Space>so` moves the keys to the other
+  side (`:split-focus`), `<Space>sr` swaps the sides (`:split-swap`), `<Space>sx`
+  unsplits (`:unsplit`). On a split tab, `:split` / `:split -s` change the direction.
+- **Mouse:** drag a tab out of the tab bar onto the page: the half it would take
+  lights up (nearest edge: left, right, top or bottom); drop to split it with the
+  tab shown. Drag the divider to resize. Each side has a grip at its top: drop it
+  on the tab bar to unsplit, or on the other side to swap. The tab menu has
+  *Split with this tab* and *Unsplit*.
+- Keys, hints and `:open` act on the focused side (the ringed one). Clicking in a
+  side focuses it.
+- Closing, pinning or moving one tab of a split to another window ends the split;
+  moving a split tab moves both. Splits are saved with the session. Neither side
+  hibernates while shown. Mobile view (`:mobile-toggle`) needs an unsplit tab.
+
 ## Windows
 
 `Ctrl-n` or `:open -w url` opens a window, `gD` (`:tab-give`) moves a tab to

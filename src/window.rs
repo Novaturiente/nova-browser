@@ -13,6 +13,9 @@ use crate::{config, devtools, history};
 use cef::*;
 use gtk::{glib, prelude::*};
 use serde_json::Value;
+use split::Split;
+
+pub mod split;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -120,6 +123,12 @@ struct State {
     /// Tabs as last handed to the session autosave (urls, pins, active): titles and
     /// progress don't need a save.
     saved_key: String,
+    /// Split views (split.rs): pairs of tabs shown as one.
+    splits: Vec<Split>,
+    /// Pages on screen now (the active tab and its split mate): the others were told hidden.
+    shown: Vec<Page>,
+    /// Highlight where a dragged tab or pane would land (root overlay).
+    dropzone: Option<gtk::Box>,
 }
 
 thread_local! {
@@ -335,6 +344,13 @@ fn build_window(slot: usize) {
         w.set_valign(gtk::Align::Start);
         root.add_overlay(&w);
     }
+    let dropzone = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dropzone.add_css_class("nova-dropzone");
+    dropzone.set_halign(gtk::Align::Start);
+    dropzone.set_valign(gtk::Align::Start);
+    dropzone.set_can_target(false);
+    dropzone.set_visible(false);
+    root.add_overlay(&dropzone);
     ch.tip.widget().set_can_focus(false);
     ch.suggest.widget().set_can_focus(false);
     // a press outside the open tab menu dismisses it (the page still gets the press)
@@ -379,6 +395,7 @@ fn build_window(slot: usize) {
         s.tabbar = Some(tabbar);
         s.chrome = Some(ch);
         s.backdrop = Some(backdrop_bg);
+        s.dropzone = Some(dropzone);
         (s.start_url.clone(), s.startup.take())
     });
     apply_layout();
@@ -577,13 +594,20 @@ fn window_json() -> Option<Value> {
         s.window.as_ref()?;
         // data: tabs are our snapshot pages (downloads, bookmarks): stale after a restart;
         // DevTools belong to a page of this run
-        let tabs = s
-            .tabs
+        let kept: Vec<&Tab> =
+            s.tabs.iter().filter(|t| !t.url.starts_with("data:") && !t.url.starts_with("devtools:")).collect();
+        let at = |k: u64| kept.iter().position(|t| t.key == k);
+        // splits as [first, second, stacked, divider share] by saved tab index
+        let splits: Vec<Value> = s
+            .splits
             .iter()
-            .filter(|t| !t.url.starts_with("data:") && !t.url.starts_with("devtools:"))
-            .map(tab_json)
+            .filter_map(|p| Some(serde_json::json!([at(p.a)?, at(p.b)?, p.stacked, p.frac.get()])))
             .collect();
-        Some(crate::session::window(tabs, s.active))
+        let mut w = crate::session::window(kept.into_iter().map(tab_json).collect(), s.active);
+        if !splits.is_empty() {
+            w["splits"] = splits.into();
+        }
+        Some(w)
     })
 }
 
@@ -660,6 +684,14 @@ fn restore_tabs(v: &Value, clear: bool) {
             tab.tex = chrome::texture_from_data_url(&tab.icon);
         });
     }
+    for sp in v["splits"].as_array().into_iter().flatten() {
+        let key = |j: usize| S.with_borrow(|s| s.tabs.get(before + sp[j].as_u64()? as usize).map(|t| t.key));
+        if let (Some(a), Some(b)) = (key(0), key(1)) {
+            let p = Split::new(a, b, sp[2].as_bool().unwrap_or(false), sp[3].as_f64().unwrap_or(0.5));
+            wire_split(&p);
+            S.with_borrow_mut(|s| s.splits.push(p));
+        }
+    }
     if !tabs.is_empty() {
         show(before + (v["active"].as_u64().unwrap_or(0) as usize).min(tabs.len() - 1));
     }
@@ -673,37 +705,69 @@ fn restore_tabs(v: &Value, clear: bool) {
 /// Bring tab n to the front (its page loads on first show); the old one is marked
 /// hidden so Chromium throttles it.
 pub fn show(n: usize) {
-    let Some((stack, old, new, thaw)) = S.with_borrow_mut(|s| {
-        let new = s.tabs.get(n)?.page.clone();
-        let old = (s.active != n).then(|| s.tabs.get(s.active).map(|t| t.page.clone())).flatten();
-        if old.is_some() {
+    // tidying may reorder the tabs: follow tab n by key
+    let key = S.with_borrow(|s| s.tabs.get(n).map(|t| t.key));
+    tidy_splits();
+    let Some((stack, old, new, thaw, split)) = S.with_borrow_mut(|s| {
+        let n = s.tabs.iter().position(|t| Some(t.key) == key)?;
+        if s.active != n {
             s.last = s.active;
             s.tabs[s.active].seen = std::time::Instant::now();
             crate::passwords::hide(); // the list belongs to the field in the tab we leave
         }
         s.active = n;
-        s.tabs[n].asleep = false;
-        let thaw = std::mem::take(&mut s.tabs[n].frozen);
-        Some((s.stack.clone()?, old, new, thaw))
+        // on screen: tab n, and its split mate beside it
+        let mate = s.splits.iter().find_map(|p| Some((p, index_of(s, p.mate(s.tabs[n].key)?)?)));
+        let mut on = vec![n];
+        on.extend(mate.map(|m| m.1));
+        let mut thaw = Vec::new();
+        for i in &on {
+            s.tabs[*i].asleep = false;
+            if std::mem::take(&mut s.tabs[*i].frozen) {
+                thaw.extend(s.tabs[*i].page.browser());
+            }
+        }
+        let new: Vec<Page> = on.iter().map(|i| s.tabs[*i].page.clone()).collect();
+        let old = std::mem::replace(&mut s.shown, new.clone());
+        let split = mate.map(|(p, _)| {
+            let frames = [p.a, p.b].map(|k| s.tabs[index_of(s, k).unwrap()].page.widget());
+            (p.clone(), frames, s.tabs[n].key)
+        });
+        Some((s.stack.clone()?, old, new, thaw, split))
     }) else {
         return;
     };
-    let w = new.widget();
+    let w: gtk::Widget = match split {
+        Some((p, frames, focused)) => {
+            p.place(frames, focused);
+            p.paned.upcast()
+        }
+        None => {
+            let w = new[0].widget();
+            if w.parent().is_some_and(|p| !p.is::<gtk::Stack>()) {
+                split::detach(&w); // out of a split that came apart
+            }
+            w
+        }
+    };
     if w.parent().is_none() {
         stack.add_child(&w);
     }
     stack.set_visible_child(&w);
-    new.ensure(&page_settings());
+    for p in &new {
+        p.ensure(&page_settings());
+    }
     // a split mobile view's side page hides and shows with its tab
     let hosts = |p: &Page| [Some(p.clone()), p.twin()].into_iter().flatten().filter_map(|p| p.browser()?.host());
-    for h in old.iter().flat_map(hosts) {
+    let same = |a: &Page, b: &Page| a.widget() == b.widget();
+    for h in old.iter().filter(|o| !new.iter().any(|p| same(o, p))).flat_map(hosts) {
         h.was_hidden(1);
     }
     // browser() is None until CEF has created it
-    if let Some(b) = new.browser().filter(|_| thaw) {
+    for b in thaw {
         devtools::send(&b, "Page.setWebLifecycleState", serde_json::json!({"state": "active"}));
     }
-    for h in hosts(&new) {
+    for h in new.iter().flat_map(hosts) {
         h.was_hidden(0);
     }
     // qutebrowser leaves insert/passthrough when the tab changes
@@ -762,6 +826,11 @@ pub fn remove(n: usize) {
         if n < s.active || (was_active && s.active > 0) {
             s.active -= 1;
         }
+        // a split tab's mate takes over the page area
+        let mate = s.splits.iter().find_map(|p| p.mate(tab.key));
+        if let Some(i) = mate.and_then(|k| index_of(s, k)).filter(|_| was_active) {
+            s.active = i;
+        }
         Some((tab, was_active, s.tabs.len(), s.window.clone()))
     }) else {
         return;
@@ -809,10 +878,7 @@ pub fn remove(n: usize) {
 }
 
 fn unparent(p: &Page) {
-    let w = p.widget();
-    if let Some(stack) = w.parent().and_downcast::<gtk::Stack>() {
-        stack.remove(&w);
-    }
+    split::detach(&p.widget());
 }
 
 /// Close a removed tab's browser (CEF destroys it after DoClose). A tab that was never
@@ -829,10 +895,284 @@ fn release(page: Page) {
     }
 }
 
+// ---- split view (split.rs)
+
+fn index_of(s: &State, key: u64) -> Option<usize> {
+    s.tabs.iter().position(|t| t.key == key)
+}
+
+/// The active tab's split mate (index), if it is split.
+fn mate_of_active(s: &State) -> Option<usize> {
+    let k = s.tabs.get(s.active)?.key;
+    index_of(s, s.splits.iter().find_map(|p| p.mate(k))?)
+}
+
+/// Tab i is on screen: the active tab or its split mate.
+fn on_screen(s: &State, i: usize) -> bool {
+    i == s.active || mate_of_active(s) == Some(i)
+}
+
+/// Drop splits whose tab closed or got pinned, and keep each pair side by side in the
+/// tab list. True if a dropped split was on screen (the caller shows the active tab).
+fn tidy_splits() -> bool {
+    let Some((dead, stack)) = S.with_borrow_mut(|s| {
+        let all = std::mem::take(&mut s.splits);
+        let live = |k: u64| s.tabs.iter().any(|t| t.key == k && !t.pinned);
+        let (keep, dead): (Vec<Split>, Vec<Split>) = all.into_iter().partition(|p| live(p.a) && live(p.b));
+        s.splits = keep;
+        let pairs: Vec<(u64, u64)> = s.splits.iter().map(|p| (p.a, p.b)).collect();
+        let (active, last) = (s.tabs.get(s.active).map(|t| t.key), s.tabs.get(s.last).map(|t| t.key));
+        split::adjacent(&mut s.tabs, |t| t.key, &pairs);
+        s.active = active.and_then(|k| index_of(s, k)).unwrap_or(0);
+        s.last = last.and_then(|k| index_of(s, k)).unwrap_or(0);
+        Some((dead, s.stack.clone()?))
+    }) else {
+        return false;
+    };
+    let shown = stack.visible_child();
+    let mut on = false;
+    for p in dead {
+        on |= shown.as_ref() == Some(p.paned.upcast_ref());
+        p.take_apart();
+    }
+    on
+}
+
+/// Take apart the splits holding any of `keys`; true if there was one.
+fn unsplit_keys(keys: &[u64]) -> bool {
+    let dead: Vec<Split> = S.with_borrow_mut(|s| {
+        let (dead, keep) =
+            std::mem::take(&mut s.splits).into_iter().partition(|p| keys.contains(&p.a) || keys.contains(&p.b));
+        s.splits = keep;
+        dead
+    });
+    for p in &dead {
+        p.take_apart();
+    }
+    !dead.is_empty()
+}
+
+/// Can tabs i and j be split together?
+fn can_split(s: &State, i: usize, j: usize) -> Result<(u64, u64), &'static str> {
+    let (t, o) = (s.tabs.get(i).ok_or("No such tab.")?, s.tabs.get(j).ok_or("No such tab.")?);
+    if i == j {
+        return Err("Open another tab to split with.");
+    }
+    if t.pinned || o.pinned {
+        return Err("Pinned tabs can't be split.");
+    }
+    if t.page.device().is_some() || o.page.device().is_some() {
+        return Err("Leave mobile view first (:mobile-toggle).");
+    }
+    Ok((t.key, o.key))
+}
+
+/// Pair tabs `a` (left or top) and `b` (their old splits come apart) and show `focus`.
+fn split_pair(a: u64, b: u64, stacked: bool, focus: u64) {
+    unsplit_keys(&[a, b]);
+    let p = Split::new(a, b, stacked, 0.5);
+    wire_split(&p);
+    S.with_borrow_mut(|s| s.splits.push(p));
+    if let Some(i) = S.with_borrow(|s| index_of(s, focus)) {
+        show(i); // tidies: b moves next to a
+    }
+}
+
+/// `split [index]` (`-s`: stacked): show the active tab and tab `index` as one, side by
+/// side. Default: its split mate (to change the direction), else the next tab.
+pub fn split(n: Option<usize>, stacked: bool) -> Result<(), String> {
+    let (a, b, focus) = S.with_borrow(|s| {
+        let last = if s.active + 1 < s.tabs.len() { s.active + 1 } else { s.active.saturating_sub(1) };
+        let n = n.or(mate_of_active(s)).unwrap_or(last);
+        let (k, o) = can_split(s, s.active, n)?;
+        // the tab further left takes the left (top) pane
+        Ok::<_, &str>(if n < s.active { (o, k, k) } else { (k, o, k) })
+    })?;
+    split_pair(a, b, stacked, focus);
+    Ok(())
+}
+
+/// `unsplit [index]`: show the split's two tabs as separate tabs again.
+pub fn unsplit(n: Option<usize>) -> Result<(), String> {
+    let key = S.with_borrow(|s| s.tabs.get(n.unwrap_or(s.active)).map(|t| t.key)).ok_or("No such tab.")?;
+    if !unsplit_keys(&[key]) {
+        return Err("This tab isn't split.".into());
+    }
+    show(S.with_borrow(|s| s.active));
+    Ok(())
+}
+
+/// `split-focus`: keys go to the other pane.
+pub fn split_focus() -> Result<(), String> {
+    let i = S.with_borrow(mate_of_active).ok_or("This tab isn't split.")?;
+    show(i);
+    Ok(())
+}
+
+/// `split-swap`: the two panes trade places (and their halves of the tab pill).
+pub fn split_swap() -> Result<(), String> {
+    S.with_borrow_mut(|s| {
+        let k = s.tabs.get(s.active)?.key;
+        let p = s.splits.iter_mut().find(|p| p.mate(k).is_some())?;
+        std::mem::swap(&mut p.a, &mut p.b);
+        Some(())
+    })
+    .ok_or("This tab isn't split.")?;
+    show(S.with_borrow(|s| s.active));
+    Ok(())
+}
+
+/// Mouse on a split: a press in the other pane moves the keys there; each pane's grip
+/// drags it out (onto the tab bar: unsplit) or across (onto the other pane: swap).
+fn wire_split(p: &Split) {
+    let slot = CUR.get();
+    let click = gtk::GestureClick::new();
+    click.set_button(0);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    click.connect_pressed(move |g, _, x, y| {
+        let (Some(w), Some(paned)) = (g.widget().and_then(|w| w.pick(x, y, gtk::PickFlags::DEFAULT)), g.widget()) else {
+            return;
+        };
+        in_slot(slot, || {
+            let i = S.with_borrow(|s| {
+                let p = s.splits.iter().find(|p| p.paned.upcast_ref::<gtk::Widget>() == &paned)?;
+                index_of(s, [p.a, p.b][p.pane_of(&w)?]).filter(|i| *i != s.active)
+            });
+            if let Some(i) = i {
+                show(i);
+            }
+        });
+    });
+    p.paned.add_controller(click);
+    for (pane, grip) in p.grips.iter().enumerate() {
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(1);
+        drag.connect_drag_begin(|g, _, _| {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        });
+        let paned = p.paned.downgrade();
+        let go = move |g: &gtk::GestureDrag, dx: f64, dy: f64, end: bool| {
+            let Some(paned) = paned.upgrade() else { return };
+            in_slot(slot, || {
+                let root = S.with_borrow(|s| s.root.clone());
+                let at = g.start_point().zip(g.widget()).zip(root).and_then(|(((sx, sy), w), r)| {
+                    let pt = gtk::graphene::Point::new((sx + dx) as f32, (sy + dy) as f32);
+                    w.compute_point(&r, &pt).map(|p| (p.x() as f64, p.y() as f64))
+                });
+                pane_drag(&paned, pane, at, end)
+            });
+        };
+        let g2 = go.clone();
+        drag.connect_drag_update(move |g, dx, dy| g2(g, dx, dy, false));
+        drag.connect_drag_end(move |g, dx, dy| go(g, dx, dy, true));
+        grip.add_controller(drag);
+    }
+}
+
+/// Root-coordinate rect (x, y, w, h) of `w`.
+fn rect_of(w: &gtk::Widget) -> (i32, i32, i32, i32) {
+    let (x, y) = origin_of(Some(w.clone()));
+    (x, y, w.width(), w.height())
+}
+
+/// Show the drop highlight over `r` (root coordinates), or hide it.
+fn zone(r: Option<(i32, i32, i32, i32)>) {
+    let Some(z) = S.with_borrow(|s| s.dropzone.clone()) else { return };
+    match r {
+        Some((x, y, w, h)) => {
+            z.set_margin_start(x);
+            z.set_margin_top(y);
+            z.set_size_request(w.max(1), h.max(1));
+            z.set_visible(true);
+        }
+        None => z.set_visible(false),
+    }
+}
+
+/// A split pane's grip dragged to `at` (root coordinates): over the tab bar = unsplit,
+/// over the other pane = swap. Highlights the target; `end` acts on it.
+fn pane_drag(paned: &gtk::Paned, pane: usize, at: Option<(f64, f64)>, end: bool) {
+    let Some((bar, p)) =
+        S.with_borrow(|s| Some((s.tabbar.clone()?, s.splits.iter().find(|p| &p.paned == paned)?.clone())))
+    else {
+        return zone(None);
+    };
+    let other: gtk::Widget = p.panes[1 - pane].clone().upcast();
+    let inside = |r: (i32, i32, i32, i32), (x, y): (f64, f64)| {
+        x >= r.0 as f64 && y >= r.1 as f64 && x < (r.0 + r.2) as f64 && y < (r.1 + r.3) as f64
+    };
+    let target = at.and_then(|pt| {
+        let mut spots = vec![(rect_of(&other), true)];
+        if bar.is_visible() {
+            spots.push((rect_of(&bar), false));
+        }
+        spots.into_iter().find(|(r, _)| inside(*r, pt))
+    });
+    if !end {
+        return zone(target.map(|t| t.0));
+    }
+    zone(None);
+    let key = [p.a, p.b][pane];
+    match target.map(|t| t.1) {
+        Some(false) => {
+            unsplit_keys(&[key]);
+            if let Some(i) = S.with_borrow(|s| index_of(s, key)) {
+                show(i);
+            }
+        }
+        Some(true) => {
+            let _ = split_swap();
+        }
+        None => {}
+    }
+}
+
+/// Tab i dragged out of the tab bar to (x, y) in tab bar coordinates (None: back over
+/// the bar): highlight the half of the page it would take; `drop` splits it there.
+fn page_drag(i: usize, at: Option<(i32, i32)>, drop: bool) {
+    let target = at.and_then(|(x, y)| {
+        let (ox, oy) = origin_of(S.with_borrow(|s| s.tabbar.clone()));
+        let stack: gtk::Widget = S.with_borrow(|s| s.stack.clone())?.upcast();
+        let (cx, cy, w, h) = rect_of(&stack);
+        let (px, py) = ((ox + x - cx) as f64, (oy + y - cy) as f64);
+        if px < 0.0 || py < 0.0 || px >= w as f64 || py >= h as f64 {
+            return None;
+        }
+        let e = split::nearest_edge(px, py, w as f64, h as f64);
+        let r = match e {
+            0 => (cx, cy, w / 2, h),
+            1 => (cx + w / 2, cy, w - w / 2, h),
+            2 => (cx, cy, w, h / 2),
+            _ => (cx, cy + h / 2, w, h - h / 2),
+        };
+        Some((e, r))
+    });
+    if !drop {
+        return zone(target.map(|t| t.1));
+    }
+    zone(None);
+    let Some((edge, _)) = target else { return };
+    let pair = S.with_borrow(|s| {
+        if i == s.active {
+            return Err("Drop the tab on another tab's page to split with it.");
+        }
+        can_split(s, s.active, i)
+    });
+    match pair {
+        // left or top edge: the dropped tab goes first
+        Ok((c, d)) if edge % 2 == 0 => split_pair(d, c, edge >= 2, c),
+        Ok((c, d)) => split_pair(c, d, edge >= 2, c),
+        Err(e) => message("info", e),
+    }
+}
+
 /// `mobile-toggle [device] [device]`: show the active tab's page as the first device;
 /// with a second, the same page as that device too, on its right. Off if on.
 pub fn mobile_toggle(devices: &[String]) -> Result<(), String> {
     let page = S.with_borrow(|s| s.tabs.get(s.active).map(|t| t.page.clone())).ok_or("no active tab")?;
+    if S.with_borrow(mate_of_active).is_some() {
+        return Err("Unsplit the tab first (:unsplit).".into());
+    }
     let b = page.browser().ok_or("no page")?;
     if page.device().is_some() {
         if let Some(h) = page.unstage().and_then(|s| s.browser()?.host()) {
@@ -1108,6 +1448,10 @@ fn fields(i: usize, t: &Tab) -> TitleFields<'_> {
 /// Push the current state into the tab bar (tabs, mode, keys, progress) and the
 /// window title.
 pub fn refresh() {
+    // a split came apart under the page area (a tab of it closed or got pinned)
+    if tidy_splits() {
+        return show(S.with_borrow(|s| s.active));
+    }
     update_keyhint();
     let cfg = config::get();
     let tab_fmt = cfg.str("tabs.title.format");
@@ -1120,7 +1464,10 @@ pub fn refresh() {
             .map(|(i, t)| {
                 // the focused pinned tab expands to the normal title
                 let pinned = t.pinned && i != s.active;
+                let half = s.splits.iter().find_map(|p| [p.a, p.b].iter().position(|k| *k == t.key));
                 TabItem {
+                    half: half.map_or(0, |h| h as u8 + 1),
+                    mate: i != s.active && on_screen(s, i),
                     key: t.key,
                     label: theme::format_title(if pinned { &pin_fmt } else { &tab_fmt }, &fields(i, t)),
                     icon: t.tex.clone(),
@@ -1136,6 +1483,7 @@ pub fn refresh() {
         let key = s.tabs.iter().fold(s.active.to_string(), |k, t| {
             format!("{k} {} {} {} {}", t.url, t.pinned, t.keep, t.crashed.is_some())
         });
+        let key = s.splits.iter().fold(key, |k, p| format!("{k} {}/{}/{}", p.a, p.b, p.stacked));
         let t = s.tabs.get(s.active)?;
         let (dl, dlc) = crate::downloads::summary();
         let status = Status {
@@ -1223,8 +1571,10 @@ pub fn active_url_title() -> (String, String) {
 
 /// The page area's size in logical px; None before the window is laid out.
 pub fn content_size_px() -> Option<(i32, i32)> {
-    let stack = S.with_borrow(|s| s.stack.clone())?;
-    let (w, h) = (stack.width(), stack.height());
+    // the active page's own size (a split pane is part of the area), else the whole area
+    let (stack, page) = S.with_borrow(|s| (s.stack.clone(), s.tabs.get(s.active).map(|t| t.page.widget())));
+    let w: gtk::Widget = page.filter(|p| p.width() > 0 && p.parent().is_some()).or(stack.map(|s| s.upcast()))?;
+    let (w, h) = (w.width(), w.height());
     (w > 0 && h > 0).then_some((w, h))
 }
 
@@ -1295,7 +1645,7 @@ fn hibernate_idle() {
             .filter(|s| s.window.is_some())
             .flat_map(|s| {
                 s.tabs.iter().enumerate().filter(move |(i, t)| {
-                    *i != s.active
+                    !on_screen(s, *i)
                         && !t.keep
                         && !t.asleep
                         && !t.loading
@@ -1339,8 +1689,9 @@ fn freeze_browser(b: &Browser) {
     let id = b.identifier();
     let ok = S.with_borrow_mut(|s| {
         let n = s.tabs.iter().position(|t| bid(&t.page) == Some(id))?;
+        let seen = on_screen(s, n);
         let t = &mut s.tabs[n];
-        (n != s.active && !t.keep && !t.pinned && !t.loading).then(|| t.frozen = true)
+        (!seen && !t.keep && !t.pinned && !t.loading).then(|| t.frozen = true)
     });
     if ok.is_some() {
         devtools::send(b, "Page.setWebLifecycleState", serde_json::json!({"state": "frozen"}));
@@ -1351,7 +1702,7 @@ fn freeze_browser(b: &Browser) {
 pub fn hibernate(n: Option<usize>) {
     let id = S.with_borrow(|s| {
         let n = n.unwrap_or(s.active);
-        if n == s.active {
+        if on_screen(s, n) {
             return Err("Can't hibernate the tab you're looking at.");
         }
         let t = s.tabs.get(n).ok_or("No such tab.")?;
@@ -1371,7 +1722,7 @@ fn hibernate_browser(id: i32, manual: bool) {
         let n = find(s)?;
         let t = &s.tabs[n];
         // re-check: things may have changed while the page was asked
-        (n != s.active && t.crashed.is_none() && (manual || !t.keep)).then(|| t.url.clone())
+        (!on_screen(s, n) && t.crashed.is_none() && (manual || !t.keep)).then(|| t.url.clone())
     }) else {
         return;
     };
@@ -1539,9 +1890,12 @@ pub fn move_active(i: i64, relative: bool) {
         };
         let pinned = s.tabs.iter().filter(|t| t.pinned).count();
         let to = move_target(to, len as usize, pinned, s.tabs[s.active].pinned);
-        let tab = s.tabs.remove(s.active);
-        s.tabs.insert(to, tab);
-        s.active = to;
+        // a split moves as one: its pair keeps its order around the moved tab
+        let key = s.tabs[s.active].key;
+        let block = s.splits.iter().find(|p| p.mate(key).is_some()).map_or(vec![key], |p| vec![p.a, p.b]);
+        let start = to.saturating_sub(block.iter().position(|k| *k == key).unwrap_or(0));
+        split::move_block(&mut s.tabs, |t| t.key, &block, start);
+        s.active = index_of(s, key).unwrap_or(0);
     });
     refresh();
 }
@@ -1637,7 +1991,8 @@ pub fn open_cmdline(text: &str) {
     let compact = text.starts_with('/') || text.starts_with('?');
     let Some((c, backdrop, page)) = S.with_borrow_mut(|s| {
         s.compact = compact;
-        Some((s.chrome.clone()?, s.backdrop.clone()?, s.tabs.get(s.active).map(|t| t.page.widget())))
+        // the whole page area: both panes of a split
+        Some((s.chrome.clone()?, s.backdrop.clone()?, s.stack.as_ref().and_then(|st| st.visible_child())))
     }) else {
         return;
     };
@@ -1790,7 +2145,7 @@ fn tab_tip(r: Option<(usize, i32, i32, i32)>) {
     };
     // preview only for background tabs: the active one is on screen already
     let Some((title, url, shot)) = S.with_borrow(|s| {
-        s.tabs.get(i).map(|t| (t.title.clone(), t.url.clone(), (i != s.active).then(|| t.page.snapshot()).flatten()))
+        s.tabs.get(i).map(|t| (t.title.clone(), t.url.clone(), (!on_screen(s, i)).then(|| t.page.snapshot()).flatten()))
     }) else {
         return;
     };
@@ -1809,6 +2164,8 @@ const MENU: &[(&str, &str, &str)] = &[
     ("bookmark", "Bookmark", "M"),
     ("pin", "Pin / unpin", "Ctrl-p"),
     ("give", "Move to new window", "gD"),
+    ("split", "Split with this tab", "Space s v"),
+    ("unsplit", "Unsplit", "Space s x"),
     ("sleep", "Hibernate now", ""),
     ("keep", "Keep awake on / off", ""),
     ("close", "Close", "d"),
@@ -1832,10 +2189,10 @@ pub fn menu_key(name: &str) -> bool {
 /// Password suggestions (passwords.rs) under a login field; `field` is in the page's
 /// CSS px from the page's top-left.
 pub fn suggest(field: Rect, data: &Value) {
-    let Some((c, stack)) = S.with_borrow(|s| Some((s.chrome.clone()?, s.stack.clone()?))) else {
+    let Some((c, page)) = S.with_borrow(|s| Some((s.chrome.clone()?, s.tabs.get(s.active)?.page.widget()))) else {
         return;
     };
-    let (cx, cy) = origin_of(Some(stack));
+    let (cx, cy) = origin_of(Some(page));
     c.suggest.show(data);
     popup_at(&c.suggest.widget(), cx + field.x, cy + field.y + field.height + 4);
 }
@@ -1863,6 +2220,16 @@ fn tab_menu_action(i: usize, action: &str) {
         "give" => return give(Some(i)),
         "sleep" => return hibernate(Some(i)),
         "keep" => return keep_awake(Some(i)),
+        "split" | "unsplit" => {
+            let r = if action == "unsplit" {
+                unsplit(Some(i))
+            } else if S.with_borrow(|s| s.active == i) {
+                split(None, false)
+            } else {
+                split(Some(i), false)
+            };
+            return r.unwrap_or_else(|e| message("error", &e));
+        }
         "reload" => "reload",
         "clone" => "tab-clone -b",
         "yank" => "yank",
@@ -2036,6 +2403,7 @@ fn on_ev(ev: Ev) {
         Ev::Move(n) => move_active(n as i64 + 1, false),
         Ev::Menu(i, x, bottom) => tab_menu(i, x, bottom),
         Ev::Tip(r) => tab_tip(r),
+        Ev::PageDrag(i, at, drop) => page_drag(i, at, drop),
         Ev::Downloads => crate::commands::run_from_bar("downloads"),
         Ev::Text(t) => crate::completion::on_text(&t),
         Ev::Run(line) => {

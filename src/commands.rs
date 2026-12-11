@@ -477,8 +477,11 @@ fn run_one(cmd: &Cmd, count: Option<u32>) -> Result<(), String> {
         "devtools" => {
             window::toggle_devtools(&need()?);
         }
-        // shortcut: not in nova-core's NAMES, so `:` completion doesn't list it; add it there when nova-core is next bumped
         "mobile-toggle" => window::mobile_toggle(&cmd.args)?,
+        "split" => window::split(tab_index(cmd, count), cmd.flag("-s", "--stacked"))?,
+        "unsplit" => window::unsplit(tab_index(cmd, count))?,
+        "split-focus" => window::split_focus()?,
+        "split-swap" => window::split_swap()?,
         "mode-enter" => modes::enter(match cmd.args.first().map(String::as_str) {
             Some("insert") => modes::Mode::Insert,
             Some("passthrough") => modes::Mode::Passthrough,

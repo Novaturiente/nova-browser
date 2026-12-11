@@ -27,6 +27,9 @@ pub enum Ev {
     Menu(usize, i32, i32),
     /// hover on tab i long enough: (i, left, bottom, right) in tab bar coordinates; None hides
     Tip(Option<(usize, i32, i32, i32)>),
+    /// tab i dragged out of the bar: pointer (x, y) in tab bar coordinates (None: back
+    /// over the bar); `true` = released there
+    PageDrag(usize, Option<(i32, i32)>, bool),
     /// click on the downloads pill
     Downloads,
     /// palette text changed (also sent once on open with the initial text)
@@ -67,6 +70,10 @@ pub struct TabItem {
     pub crashed: bool,
     pub pinned: bool,
     pub asleep: bool,
+    /// split view: 0 = not split, 1 / 2 = first / second half of a joined pill
+    pub half: u8,
+    /// on screen beside the active tab (its split mate)
+    pub mate: bool,
 }
 
 /// Status pills at the end of the tab bar, and the load progress line.

@@ -45,6 +45,10 @@ or a 1-based number; without one they act on the current tab.
 | `tab-mute` | Toggle mute. |
 | `tab-pin [index]` | Pin / unpin. Pinned tabs stay at the left and `d` won't close them. |
 | `tab-give [index]` | Move the tab to a new window (the page reloads). |
+| `split [-s] [index]` | Show this tab and tab `index` (default: the next one) side by side in one tab; `-s` stacks them. On a split tab, changes the direction. |
+| `unsplit [index]` | End the tab's split view. |
+| `split-focus` | Move the keys to the other side of the split. |
+| `split-swap` | Swap the two sides of the split. |
 | `tab-hibernate [index]` | Unload a background tab now. |
 | `tab-keep-awake [index]` | Toggle the never-hibernate flag (saved with the session). |
 | `undo` | Reopen the last closed tab (kept across restarts). |

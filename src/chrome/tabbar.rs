@@ -27,6 +27,19 @@ window.nova .nova-tabbar .t {
   background: transparent;
   transition: background 160ms ease-out, color 160ms ease-out, box-shadow 200ms ease-out;
 }
+window.nova .nova-tabbar .t.j1, window.nova .nova-tabbar .t.j2 {
+  background: color-mix(in srgb, var(--colors-tabs-odd-fg) 6%, transparent);
+}
+window.nova .nova-tabbar .t.j1.h { border-top-right-radius: 0; border-bottom-right-radius: 0;
+  box-shadow: inset -1px 0 color-mix(in srgb, var(--colors-tabs-odd-fg) 18%, transparent); }
+window.nova .nova-tabbar .t.j2.h { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+window.nova .nova-tabbar .t.j1.v { border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--colors-tabs-odd-fg) 18%, transparent); }
+window.nova .nova-tabbar .t.j2.v { border-top-left-radius: 0; border-top-right-radius: 0; }
+window.nova .nova-tabbar .t.m {
+  color: var(--colors-tabs-selected-odd-fg);
+  background: color-mix(in srgb, var(--colors-tabs-selected-odd-bg) 50%, transparent);
+}
 window.nova .nova-tabbar .t:hover {
   color: color-mix(in srgb, var(--colors-tabs-odd-fg) 85%, transparent);
   background: color-mix(in srgb, var(--colors-tabs-odd-fg) 7%, transparent);
@@ -127,6 +140,10 @@ struct Drag {
     start: f64,
     active: bool,
     target: usize,
+    /// press point (strip coordinates)
+    at: (f64, f64),
+    /// pulled off the bar over the page (split on release); last pointer in bar coordinates
+    out: Option<(i32, i32)>,
 }
 
 mod imp {
@@ -328,7 +345,7 @@ impl Strip {
         let items: Vec<(u64, Rc<TabW>)> = order.iter().filter_map(|k| Some((*k, self.tab(*k)?))).collect();
         let place: Vec<(f64, f64)> = if vertical {
             let row = self.row_size();
-            (0..items.len()).map(|i| (GAP / 2.0 + i as f64 * (row + GAP), row)).collect()
+            (0..items.len()).map(|i| (GAP / 2.0 + i as f64 * (row + GAP), row)).collect::<Vec<_>>()
         } else {
             let cfg = config::get();
             let px = |k: &str, none: f64| match cfg.int(k) {
@@ -339,6 +356,13 @@ impl Strip {
             let circle = (h as f64 - 2.0 * GAP).max(1.0);
             slots(&circles, w as f64, circle, px("tabs.min_width", 0.0).min(w as f64), px("tabs.max_width", f64::INFINITY))
         };
+        // a split's first half reaches over the gap to its second: one joined pill
+        let mut place = place;
+        for i in 0..items.len().saturating_sub(1) {
+            if items[i].1.item.borrow().half == 1 && items[i + 1].1.item.borrow().half == 2 {
+                place[i].1 += GAP;
+            }
+        }
         let dragged = imp.drag.borrow().as_ref().filter(|d| d.active).map(|d| d.key);
         for ((k, t), s) in items.iter().zip(&place) {
             if Some(*k) != dragged {
@@ -448,7 +472,7 @@ impl Strip {
         let key = items
             .iter()
             // the active tab too: switching scrolls it into view
-            .map(|t| format!("{}:{}:{}", t.key, is_circle(t, vertical, collapsed), t.active))
+            .map(|t| format!("{}:{}:{}:{}", t.key, is_circle(t, vertical, collapsed), t.active, t.half))
             .collect::<Vec<_>>()
             .join(",");
         let changed = imp.layout_key.replace(key.clone()) != key;
@@ -571,7 +595,8 @@ impl Strip {
             }
             let Some((i, key)) = s.tab_at(x, y) else { return };
             match g.current_button() {
-                1 => s.send(Ev::Tab(i)),
+                // button 1 acts on release: a press that turns into a drag must not switch
+                // tabs (dragging a tab onto the page splits it with the one shown)
                 2 => s.send(Ev::Close(i)),
                 3 => {
                     let Some(bar) = s.imp().bar.borrow().clone() else { return };
@@ -581,6 +606,15 @@ impl Strip {
                     }
                 }
                 _ => {}
+            }
+        });
+        let me = self.downgrade();
+        click.connect_released(move |g, _, x, y| {
+            let Some(s) = me.upgrade() else { return };
+            if g.current_button() == 1 && !s.on_close_button(x, y) {
+                if let Some((i, _)) = s.tab_at(x, y) {
+                    s.send(Ev::Tab(i));
+                }
             }
         });
         self.add_controller(click);
@@ -596,12 +630,14 @@ impl Strip {
                 return;
             };
             let start = s.tab(key).map_or(0.0, |t| t.cur.get().0);
-            s.imp().drag.replace(Some(Drag { key, from: i, start, active: false, target: i }));
+            s.imp().drag.replace(Some(Drag { key, from: i, start, active: false, target: i, at: (x, y), out: None }));
         });
         let me = self.downgrade();
         drag.connect_drag_update(move |_, dx, dy| {
             let Some(s) = me.upgrade() else { return };
-            s.drag_to(if s.imp().vertical.get() { dy } else { dx });
+            if !s.drag_out(dx, dy) {
+                s.drag_to(if s.imp().vertical.get() { dy } else { dx });
+            }
         });
         let me = self.downgrade();
         drag.connect_drag_end(move |_, _, _| {
@@ -667,6 +703,47 @@ impl Strip {
         self.add_controller(motion_c);
     }
 
+    /// Off the bar sideways (past its edge): the tab stays in its slot and the window
+    /// shows where on the page it would split. True while out.
+    fn drag_out(&self, dx: f64, dy: f64) -> bool {
+        let imp = self.imp();
+        let Some((key, at, was)) = imp.drag.borrow().as_ref().map(|d| (d.key, d.at, d.out)) else { return false };
+        let (w, h) = imp.size.get();
+        let (cross, thick) = if imp.vertical.get() { (at.0 + dx, w) } else { (at.1 + dy, h) };
+        let out = cross < -8.0 || cross > thick as f64 + 8.0;
+        let Some(i) = self.index_of(key) else { return false };
+        if !out {
+            if was.is_some() {
+                if let Some(d) = imp.drag.borrow_mut().as_mut() {
+                    d.out = None;
+                }
+                self.send(Ev::PageDrag(i, None, false));
+            }
+            return false;
+        }
+        let bar = imp.bar.borrow().clone();
+        let Some(p) = bar.and_then(|b| self.compute_point(&b, &Point::new((at.0 + dx) as f32, (at.1 + dy) as f32))) else {
+            return true;
+        };
+        let pt = (p.x() as i32, p.y() as i32);
+        if let Some(d) = imp.drag.borrow_mut().as_mut() {
+            if !d.active {
+                d.active = true;
+                self.hide_tip();
+            }
+            d.target = d.from;
+            d.out = Some(pt);
+        }
+        if was.is_none() {
+            if let Some(t) = self.tab(key) {
+                t.root.remove_css_class("drag");
+            }
+            self.relayout(true);
+        }
+        self.send(Ev::PageDrag(i, Some(pt), false));
+        true
+    }
+
     /// The pointer moved `d` along the strip since the press on a tab.
     fn drag_to(&self, d: f64) {
         let imp = self.imp();
@@ -723,6 +800,10 @@ impl Strip {
         if !d.active {
             return;
         }
+        if let (Some(pt), Some(i)) = (d.out, self.index_of(d.key)) {
+            self.relayout(true);
+            return self.send(Ev::PageDrag(i, commit.then_some(pt), commit));
+        }
         if let Some(t) = self.tab(d.key) {
             t.root.remove_css_class("drag");
         }
@@ -762,6 +843,11 @@ fn update_tab(t: &TabW, it: &TabItem, index: usize, vertical: bool, collapsed: b
         (it.asleep, "z"),
         (it.pinned, "n"),
         (circle, "circle"),
+        (it.half == 1, "j1"),
+        (it.half == 2, "j2"),
+        (it.half > 0 && vertical, "v"),
+        (it.half > 0 && !vertical, "h"),
+        (it.mate, "m"),
     ] {
         if on {
             classes.push(c);

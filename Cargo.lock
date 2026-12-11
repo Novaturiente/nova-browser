@@ -1348,7 +1348,7 @@ checksum = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51"
 [[package]]
 name = "nova-core"
 version = "0.1.0"
-source = "git+https://github.com/Novaturiente/nova-core?rev=409ea4677168d7cc1b58f0e39283f633b96f9f4b#409ea4677168d7cc1b58f0e39283f633b96f9f4b"
+source = "git+https://github.com/Novaturiente/nova-core?rev=04bafe1f60a7e9e9d563f4cabd20a91d6bceed80#04bafe1f60a7e9e9d563f4cabd20a91d6bceed80"
 dependencies = [
  "adblock",
  "oxc_allocator",
