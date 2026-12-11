@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.25 (2026-12-11)
+
+- Split view: two tabs share the page area, side by side or stacked, shown as
+  one joined pill in the tab bar. Keys `<Space>sv` / `<Space>ss` split with the
+  next tab, `<Space>so` focuses the other side, `<Space>sr` swaps, `<Space>sx`
+  unsplits (`:split`, `:unsplit`, `:split-focus`, `:split-swap`). Mouse: drag a
+  tab onto the page to split, drag the divider, drag a side's grip to the tab
+  bar to unsplit; tab menu has Split / Unsplit. Splits are saved with the session.
+- Tab bar: a left click switches tabs on release instead of press.
+
 ## 0.1.24 (2026-12-11)
 
 - Hovering a background tab shows a preview of its page (the last frame it
