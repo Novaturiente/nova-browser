@@ -1788,14 +1788,16 @@ fn tab_tip(r: Option<(usize, i32, i32, i32)>) {
     let Some((i, left, bottom, right)) = r else {
         return c.tip.hide();
     };
-    let Some((title, url)) = S.with_borrow(|s| s.tabs.get(i).map(|t| (t.title.clone(), t.url.clone())))
-    else {
+    // preview only for background tabs: the active one is on screen already
+    let Some((title, url, shot)) = S.with_borrow(|s| {
+        s.tabs.get(i).map(|t| (t.title.clone(), t.url.clone(), (i != s.active).then(|| t.page.snapshot()).flatten()))
+    }) else {
         return;
     };
     let (ox, oy) = origin_of(S.with_borrow(|s| s.tabbar.clone()));
     let vertical = matches!(config::get().str("tabs.position").as_str(), "left" | "right");
     let (x, y) = if vertical { (ox + right + 6, oy + bottom - 24) } else { (ox + left, oy + bottom + 4) };
-    c.tip.show(&title, &url);
+    c.tip.show(&title, &url, shot);
     popup_at(&c.tip.widget(), x, y);
 }
 

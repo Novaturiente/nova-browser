@@ -24,6 +24,7 @@ window.nova .nova-pop.menu {
 }
 window.nova .nova-pop .t { font-weight: bold; padding: 3px 6px; }
 window.nova .nova-pop .u { opacity: .65; padding: 2px 6px; }
+window.nova .nova-pop .shot { border-radius: 8px; margin: 2px 2px 6px; }
 window.nova .nova-pop-row {
   min-height: 28px;
   padding: 0 10px;
@@ -58,6 +59,9 @@ const SUGGEST_W: i32 = 360;
 const SUGGEST_ROWS: usize = 8;
 /// Tooltip card width cap.
 const TIP_W: i32 = 480;
+/// Tab hover preview: width, and the height it is cropped to (px).
+const SHOT_W: i32 = 320;
+const SHOT_H: i32 = 200;
 
 /// Natural size of a card (not of its `Pop`: measuring a widget includes its own margins,
 /// which `window.rs` uses for placement).
@@ -94,6 +98,9 @@ pub struct Tip {
     card: gtk::Box,
     title: gtk::Label,
     url: gtk::Label,
+    shot: gtk::Picture,
+    /// the clamps around `shot`: hidden without a preview
+    frame: adw::Clamp,
 }
 
 impl Tip {
@@ -106,17 +113,31 @@ impl Tip {
         url.set_xalign(0.0);
         url.set_wrap(true);
         url.set_wrap_mode(gtk::pango::WrapMode::Char);
+        let shot = gtk::Picture::new();
+        shot.add_css_class("shot");
+        shot.set_content_fit(gtk::ContentFit::Cover);
+        shot.set_can_shrink(true);
+        shot.set_overflow(gtk::Overflow::Hidden);
+        // a picture asks for its texture's full size: clamp it to SHOT_W × ≤SHOT_H
+        let clamp = |child: &gtk::Widget, o, max| {
+            adw::Clamp::builder().child(child).orientation(o).maximum_size(max).tightening_threshold(max).build()
+        };
+        let w = clamp(shot.upcast_ref(), gtk::Orientation::Horizontal, SHOT_W);
+        let frame = clamp(w.upcast_ref(), gtk::Orientation::Vertical, SHOT_H);
         let card = card(None);
+        card.append(&frame);
         card.append(&title);
         card.append(&url);
         let pop = Pop::new(&card, Origin::Top, false);
         pop.set_can_focus(false);
-        Tip { pop, card, title, url }
+        Tip { pop, card, title, url, shot, frame }
     }
     pub fn widget(&self) -> gtk::Widget {
         self.pop.clone().upcast()
     }
-    pub fn show(&self, title: &str, url: &str) {
+    pub fn show(&self, title: &str, url: &str, shot: Option<gtk::gdk::Paintable>) {
+        self.frame.set_visible(shot.is_some());
+        self.shot.set_paintable(shot.as_ref());
         self.title.set_text(title);
         // at most ~4 wrapped lines (a label's `lines` + ellipsize reserves all 4 in its height)
         match url.char_indices().nth(240) {
@@ -128,7 +149,9 @@ impl Tip {
         let labels = [&self.title, &self.url];
         labels.iter().for_each(|l| l.set_max_width_chars(-1));
         self.card.set_size_request(-1, -1);
-        if self.card.measure(gtk::Orientation::Horizontal, -1).1 > TIP_W {
+        if shot.is_some() {
+            labels.iter().for_each(|l| l.set_max_width_chars(1));
+        } else if self.card.measure(gtk::Orientation::Horizontal, -1).1 > TIP_W {
             labels.iter().for_each(|l| l.set_max_width_chars(1));
             self.card.set_size_request(TIP_W, -1);
         }

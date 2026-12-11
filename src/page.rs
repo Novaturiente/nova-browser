@@ -209,6 +209,11 @@ impl Page {
         self.0.frame.clone().upcast()
     }
 
+    /// The last frame shown (kept while the tab is in the background): tab hover preview.
+    pub fn snapshot(&self) -> Option<gdk::Paintable> {
+        self.0.picture.paintable()
+    }
+
     pub fn browser(&self) -> Option<Browser> {
         self.0.browser.borrow().clone()
     }
