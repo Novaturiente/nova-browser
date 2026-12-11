@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.23 (2026-12-11)
+
+- Vertical tabs (`tabs.position` left/right) can collapse to icons only, like
+  Zen: `<Space>tc` or `:set tabs.collapsed true`. Collapsed tabs show the
+  favicon (or the tab number); hover for the title. The choice is saved.
+
 ## 0.1.22 (2026-11-27)
 
 - Keyboard scrolling (`j`/`k`, `h`/`l`, `Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`)

@@ -1,6 +1,6 @@
 [package]
 name = "novabrowser"
-version = "0.1.22"
+version = "0.1.23"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -15,6 +15,6 @@ cef = { git = "https://github.com/Novaturiente/cef-rs", rev = "1e2efc0c8fe65216a
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
 # Shared with novabrowser-webkit; pinned rev, bump after pushing nova-core changes.
-nova-core = { git = "https://github.com/Novaturiente/nova-core", rev = "96af9c8f86379177e531aab6a878d1f2ef2f2b1c" }
+nova-core = { git = "https://github.com/Novaturiente/nova-core", rev = "409ea4677168d7cc1b58f0e39283f633b96f9f4b" }
 rusqlite = "0.40.2"
 serde_json = "1.0.152"
