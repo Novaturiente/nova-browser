@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.27 (2026-12-12)
 
 - Google Drive videos play again with `content.autoplay = false`: clicking play left
   a black box because the player starts the video from an embedded frame after an
