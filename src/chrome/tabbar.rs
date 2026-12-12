@@ -15,6 +15,10 @@ use std::time::Duration;
 
 /// Gap between pills and around the strip (tabbar.html: `gap: 4px; padding: 4px`).
 const GAP: f64 = 4.0;
+/// Vertical bar: space between rows, extra pill height, and the strip's side margin.
+const VGAP: f64 = 6.0;
+const VPAD: f64 = 10.0;
+const VSIDE: f64 = 8.0;
 /// Pointer travel before a press on a tab becomes a drag.
 const DRAG_START: f64 = 4.0;
 
@@ -192,7 +196,7 @@ mod imp {
                 (false, gtk::Orientation::Vertical) => (0, (row + 2.0 * GAP) as i32, -1, -1),
                 (true, gtk::Orientation::Vertical) => {
                     let n = self.order.borrow().len() as f64;
-                    (0, (n * (row + GAP) + GAP) as i32, -1, -1)
+                    (0, (n * (row + VGAP) + VGAP) as i32, -1, -1)
                 }
                 _ => (0, 0, -1, -1),
             }
@@ -211,8 +215,8 @@ mod imp {
                 let tr;
                 let (aw, ah);
                 if self.vertical.get() {
-                    (aw, ah) = ((w as f64 - 12.0).max(1.0) as i32, len.max(1.0) as i32);
-                    tr = Point::new(6.0, (pos - off) as f32);
+                    (aw, ah) = ((w as f64 - 2.0 * VSIDE).max(1.0) as i32, len.max(1.0) as i32);
+                    tr = Point::new(VSIDE as f32, (pos - off) as f32);
                 } else {
                     // never below the tab's own minimum; the snapshot clips to `len`
                     let min = t.root.measure(gtk::Orientation::Horizontal, -1).0;
@@ -273,11 +277,16 @@ impl Strip {
         }
     }
 
-    /// Natural cross size of a tab row (height of a pill).
+    /// Cross size of a tab row (height of a pill): the natural one, roomier when vertical.
     fn row_size(&self) -> f64 {
-        let tabs = self.imp().tabs.borrow();
+        let imp = self.imp();
+        let tabs = imp.tabs.borrow();
         let h = tabs.values().map(|t| t.root.measure(gtk::Orientation::Vertical, -1).1).max();
-        h.unwrap_or(20) as f64
+        h.unwrap_or(20) as f64 + if imp.vertical.get() { VPAD } else { 0.0 }
+    }
+
+    fn gap(&self) -> f64 {
+        if self.imp().vertical.get() { VGAP } else { GAP }
     }
 
     fn tab(&self, key: u64) -> Option<Rc<TabW>> {
@@ -345,7 +354,7 @@ impl Strip {
         let items: Vec<(u64, Rc<TabW>)> = order.iter().filter_map(|k| Some((*k, self.tab(*k)?))).collect();
         let place: Vec<(f64, f64)> = if vertical {
             let row = self.row_size();
-            (0..items.len()).map(|i| (GAP / 2.0 + i as f64 * (row + GAP), row)).collect::<Vec<_>>()
+            (0..items.len()).map(|i| (VGAP / 2.0 + i as f64 * (row + VGAP), row)).collect::<Vec<_>>()
         } else {
             let cfg = config::get();
             let px = |k: &str, none: f64| match cfg.int(k) {
@@ -358,9 +367,10 @@ impl Strip {
         };
         // a split's first half reaches over the gap to its second: one joined pill
         let mut place = place;
+        let gap = self.gap();
         for i in 0..items.len().saturating_sub(1) {
             if items[i].1.item.borrow().half == 1 && items[i + 1].1.item.borrow().half == 2 {
-                place[i].1 += GAP;
+                place[i].1 += gap;
             }
         }
         let dragged = imp.drag.borrow().as_ref().filter(|d| d.active).map(|d| d.key);
@@ -371,13 +381,13 @@ impl Strip {
         }
         // keep the active tab in view (tabbar.html: scrollIntoView nearest)
         let avail = if vertical { h } else { w } as f64;
-        let end = place.last().map_or(0.0, |s| s.0 + s.1 + GAP);
+        let end = place.last().map_or(0.0, |s| s.0 + s.1 + gap);
         let active = items.iter().position(|(_, t)| t.item.borrow().active);
         let mut off = imp.offset.get();
         if end <= avail {
             off = 0.0;
         } else if let Some(s) = active.and_then(|i| place.get(i)) {
-            off = off.min(s.0 - GAP).max(s.0 + s.1 + GAP - avail);
+            off = off.min(s.0 - gap).max(s.0 + s.1 + gap - avail);
         }
         off = off.clamp(0.0, (end - avail).max(0.0));
         self.scroll_to(off, animate);
@@ -661,7 +671,7 @@ impl Strip {
             let imp = s.imp();
             let (w, h) = imp.size.get();
             let avail = if imp.vertical.get() { h } else { w } as f64;
-            let end = imp.tabs.borrow().values().map(|t| t.to.get().0 + t.to.get().1 + GAP).fold(0.0, f64::max);
+            let end = imp.tabs.borrow().values().map(|t| t.to.get().0 + t.to.get().1 + s.gap()).fold(0.0, f64::max);
             let off = (imp.offset.get() + (dx + dy) * step).clamp(0.0, (end - avail).max(0.0));
             s.scroll_to(off, false);
             glib::Propagation::Stop
@@ -970,7 +980,8 @@ impl TabBar {
         i.strip.set_hexpand(!vertical);
         i.strip.set_vexpand(vertical);
         i.profile.set_halign(if vertical { gtk::Align::Fill } else { gtk::Align::Start });
-        i.profile.set_margin_top(if vertical { 6 } else { 0 });
+        i.profile.set_margin_top(if vertical { 8 } else { 0 });
+        i.profile.set_margin_bottom(if vertical { 6 } else { 0 });
         i.info.set_halign(if vertical { gtk::Align::Start } else { gtk::Align::End });
         i.info.set_margin_top(if vertical { 6 } else { 0 });
         i.info.set_margin_bottom(if vertical { 6 } else { 0 });

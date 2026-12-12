@@ -7,6 +7,8 @@
   (`~/.cache/novabrowser/thumbs`) on close, so restored tabs show one before they load.
 - Collapsed vertical tab bar shows the profile name (up to 12 characters) instead of
   cutting it to 2.
+- Vertical tab bar is roomier: taller pills (+10 px), 6 px between them, 8 px side
+  margins, more space around the profile pill.
 
 ## 0.1.25 (2026-12-11)
 

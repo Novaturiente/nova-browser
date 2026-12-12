@@ -2347,8 +2347,8 @@ fn apply_layout() {
         outer.append(&content);
     }
     if vertical && cfg.bool("tabs.collapsed") {
-        // icon-only tabs: one pill height plus the strip's 6 px side margins (chrome/tabbar.rs)
-        let w = (theme::bar_height(&cfg, "fonts.tabs.selected", "tabs.padding") + 12).max(40);
+        // icon-only tabs: a near-square pill (row + VPAD 10) plus the strip's 8 px side margins (chrome/tabbar.rs)
+        let w = (theme::bar_height(&cfg, "fonts.tabs.selected", "tabs.padding") + 26).max(48);
         tabbar.set_size_request(w, -1);
         tabbar.set_vexpand(true);
         tabbar.set_hexpand(false);
