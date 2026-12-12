@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Google Drive videos play again with `content.autoplay = false`: clicking play left
+  a black box because the player starts the video from an embedded frame after an
+  async step. Autoplay is now blocked with Chrome's own rule (until you interact
+  with the page) instead of requiring a gesture for every `play()`.
+
 - Collapsed vertical tab bar: the mode, pending-keys and downloads pills stack and
   wrap to the bar's width instead of cutting to `I…`.
 - Expanded vertical tab bar: `tabs.width` as a percentage is kept between 160 and

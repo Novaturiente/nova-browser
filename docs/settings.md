@@ -109,7 +109,9 @@ Zoom steps used by `+` / `-`.
 
 ### `content.autoplay`
 
-Allow media to autoplay. `false` requires a click first. Restart needed.
+Allow media to autoplay. `false` blocks autoplay until you click or type on the page
+(Chrome's `document-user-activation-required`); embedded players such as Google
+Drive's then play on click. Restart needed.
 
 - Type: bool
 - Default: `"true"`

@@ -197,7 +197,10 @@ fn switches(cfg: &config::Config) -> Vec<(String, Option<String>)> {
         None,
     );
     if !cfg.bool("content.autoplay") {
-        add("autoplay-policy", Some("user-gesture-required"));
+        // Chrome's own rule: no autoplay until the user interacts with the page.
+        // user-gesture-required broke click-to-play in players that start the video
+        // after an async step or from an embedded frame (Google Drive stayed black).
+        add("autoplay-policy", Some("document-user-activation-required"));
     }
     if !cfg.bool("content.canvas_reading") {
         add("disable-reading-from-canvas", None);
