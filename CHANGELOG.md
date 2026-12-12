@@ -7,6 +7,10 @@
   (`~/.cache/novabrowser/thumbs`) on close, so restored tabs show one before they load.
 - Collapsed vertical tab bar shows the profile name (up to 12 characters) instead of
   cutting it to 2.
+- Site icons come from Chromium's own favicon store (`Default/Favicons` in the
+  profile) when the page hasn't given one: restored tabs that haven't loaded, tabs
+  whose icon download failed, and every history, bookmark and quickmark row in the
+  address bar. Existing profiles get them at once; nothing to clear.
 - Vertical tab bar is roomier: taller pills (+10 px), 6 px between them, 8 px side
   margins, more space around the profile pill.
 

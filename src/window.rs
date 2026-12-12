@@ -15,6 +15,7 @@ use gtk::{glib, prelude::*};
 use serde_json::Value;
 use split::Split;
 
+mod icons;
 pub mod split;
 mod thumbs;
 use std::cell::{Cell, RefCell};
@@ -1486,7 +1487,8 @@ pub fn refresh() {
                     mate: i != s.active && on_screen(s, i),
                     key: t.key,
                     label: theme::format_title(if pinned { &pin_fmt } else { &tab_fmt }, &fields(i, t)),
-                    icon: t.tex.clone(),
+                    // not loaded yet, or our download failed: the icon Chromium stored for the page
+                    icon: t.tex.clone().or_else(|| icons::lookup(&t.url)),
                     active: i == s.active,
                     loading: t.loading,
                     progress: t.progress,
@@ -2068,14 +2070,10 @@ pub fn show_completion(json: Option<&str>) {
     let v = json.and_then(|j| serde_json::from_str::<Value>(j).ok());
     c.palette.complete(v.as_ref());
     let Some(v) = v else { return };
-    // site icons for rows with a web address: the open tabs' favicons, by host
-    // shortcut: only sites open in a tab get an icon; add Chromium's favicon store if missed
+    // site icons for rows with a web address: an open tab's favicon by host, else Chromium's store
     let hosts: Vec<(String, gtk::gdk::Texture)> = S.with_borrow(|s| {
         s.tabs.iter().filter_map(|t| Some((url_host(&t.url)?, t.tex.clone()?))).collect()
     });
-    if hosts.is_empty() {
-        return;
-    }
     let icons: Vec<(String, gtk::gdk::Texture)> = v["items"]
         .as_array()
         .into_iter()
@@ -2084,7 +2082,8 @@ pub fn show_completion(json: Option<&str>) {
         .filter_map(|it| {
             let u = it.as_array()?.iter().filter_map(|x| x.as_str()).find(|x| url_host(x).is_some())?;
             let h = url_host(u)?;
-            Some((u.to_string(), hosts.iter().find(|(x, _)| *x == h)?.1.clone()))
+            let tex = hosts.iter().find(|(x, _)| *x == h).map(|x| x.1.clone()).or_else(|| icons::lookup(u))?;
+            Some((u.to_string(), tex))
         })
         .collect();
     if !icons.is_empty() {
