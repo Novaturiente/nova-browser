@@ -361,7 +361,8 @@ Title of pinned tabs that aren't focused (same fields); the focused one uses
 
 ### `tabs.width`
 
-Width of the vertical tab bar, as a percentage of the window.
+Width of the vertical tab bar, as a percentage of the window, kept between 160 and
+240 px. A number in `config.ts` (`c.tabs.width = 200`) sets an exact width in px.
 
 - Type: percent
 - Default: `"\"15%\""`

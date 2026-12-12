@@ -2357,7 +2357,8 @@ fn apply_layout() {
             Value::String(p) => p
                 .trim_end_matches('%')
                 .parse::<f64>()
-                .map_or(200, |p| (ww as f64 * p / 100.0) as i32),
+                // a share of a wide window is too wide: keep it 160–240 px
+                .map_or(200, |p| ((ww as f64 * p / 100.0) as i32).clamp(160, 240)),
             v => v.as_i64().unwrap_or(200) as i32,
         };
         tabbar.set_size_request(w.max(1), -1);

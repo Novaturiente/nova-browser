@@ -4,6 +4,8 @@
 
 - Collapsed vertical tab bar: the mode, pending-keys and downloads pills stack and
   wrap to the bar's width instead of cutting to `I…`.
+- Expanded vertical tab bar: `tabs.width` as a percentage is kept between 160 and
+  240 px (15 % of a 1900 px window was 285 px). A number sets exact px.
 
 ## 0.1.26 (2026-12-12)
 
