@@ -83,6 +83,8 @@ window.nova .nova-tabbar .info label.mode.insert { color: var(--colors-statusbar
 window.nova .nova-tabbar .info label.mode.passthrough { color: var(--colors-statusbar-passthrough-fg); background: var(--colors-statusbar-passthrough-bg); }
 window.nova .nova-tabbar .info label.mode.command { color: var(--colors-statusbar-command-fg); background: var(--colors-statusbar-command-bg); }
 window.nova .nova-tabbar .info label.dl { font-feature-settings: \"tnum\"; }
+window.nova .nova-tabbar .info.c { padding: 0 8px; }
+window.nova .nova-tabbar .info.c label { padding: 3px 2px; border-radius: 8px; }
 window.nova .nova-tabbar .info label.dl.run { color: var(--colors-downloads-start-fg, inherit); background: var(--colors-downloads-start-bg, inherit); }
 window.nova .nova-tabbar .info label.dl.done { color: var(--colors-downloads-stop-fg, inherit); background: var(--colors-downloads-stop-bg, inherit); }
 window.nova .nova-tabbar .info label.dl.fail { color: var(--colors-downloads-error-fg, inherit); background: var(--colors-downloads-error-bg, inherit); }
@@ -994,8 +996,22 @@ impl TabBar {
         let i = &self.0;
         // text pills would hold the narrow bar open at their natural width
         i.profile.set_ellipsize(if collapsed { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None });
+        // collapsed: mode/keys/downloads stack and wrap to the bar's width instead of clipping
+        i.info.set_orientation(if collapsed { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        if collapsed {
+            i.info.set_halign(gtk::Align::Fill);
+            i.info.add_css_class("c");
+        } else {
+            // as set_vertical left it (it runs first)
+            i.info.set_halign(if i.row.orientation() == gtk::Orientation::Vertical { gtk::Align::Start } else { gtk::Align::End });
+            i.info.remove_css_class("c");
+        }
         for l in [&i.keys, &i.dl, &i.mode] {
             l.set_max_width_chars(if collapsed { 2 } else { -1 });
+            l.set_ellipsize(if collapsed { gtk::pango::EllipsizeMode::None } else { gtk::pango::EllipsizeMode::End });
+            l.set_wrap(collapsed);
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            l.set_justify(gtk::Justification::Center);
         }
         // the profile name may widen the bar, up to 12 chars
         i.profile.set_max_width_chars(if collapsed { 12 } else { -1 });

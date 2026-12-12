@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Collapsed vertical tab bar: the mode, pending-keys and downloads pills stack and
+  wrap to the bar's width instead of cutting to `I…`.
+
 ## 0.1.26 (2026-12-12)
 
 - Tab hover previews survive hibernation and restarts: a sleeping tab keeps its
