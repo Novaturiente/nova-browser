@@ -16,6 +16,7 @@ use serde_json::Value;
 use split::Split;
 
 pub mod split;
+mod thumbs;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -59,6 +60,9 @@ struct Tab {
     tex: Option<gtk::gdk::Texture>,
     /// The page's latest icon candidates: a download for an older list is stale.
     icon_src: Vec<String>,
+    /// Hover preview while the page has no frame: the one it had before hibernating,
+    /// or the cached copy from before a restart (thumbs.rs).
+    shot: Option<gtk::gdk::Paintable>,
     /// Unique per tab (browser ids change on hibernation); `opener` is the key of the
     /// tab whose page opened this one (0 = none), so related tabs stack after it.
     key: u64,
@@ -428,6 +432,17 @@ fn window_closing() {
     if last && !QUITTING.get() {
         crate::session::save_now();
     }
+    let (win, shots) = S.with_borrow(|s| {
+        let shots: Vec<_> = s
+            .tabs
+            .iter()
+            .filter_map(|t| Some((t.url.clone(), t.page.snapshot().or_else(|| t.shot.clone())?)))
+            .collect();
+        (s.window.clone(), shots)
+    });
+    if let Some(w) = win {
+        thumbs::save(&w, &shots);
+    }
     let hosts = S.with_borrow_mut(|s| {
         let hosts: Vec<BrowserHost> =
             s.tabs.iter().filter_map(|t| t.page.browser()?.host()).collect();
@@ -508,6 +523,7 @@ fn add_tab(page: Page, url: String, title: String, foreground: bool, opener: Opt
             icon: String::new(),
             tex: None,
             icon_src: Vec::new(),
+            shot: None,
             typed: TYPED_NEXT.get(),
             fresh: true,
             key: TAB_KEY.get(),
@@ -1731,6 +1747,9 @@ fn hibernate_browser(id: i32, manual: bool) {
         let tj = tab_json(&s.tabs[n]);
         let t = &mut s.tabs[n];
         let old = std::mem::replace(&mut t.page, Page::new(&url));
+        if let Some(p) = old.snapshot() {
+            t.shot = Some(p);
+        }
         t.back = strs(&tj["back"]);
         t.fwd = strs(&tj["fwd"]).into_iter().rev().collect();
         t.scroll_to = tj["scroll"].as_i64().filter(|y| *y > 0);
@@ -2144,8 +2163,18 @@ fn tab_tip(r: Option<(usize, i32, i32, i32)>) {
         return c.tip.hide();
     };
     // preview only for background tabs: the active one is on screen already
-    let Some((title, url, shot)) = S.with_borrow(|s| {
-        s.tabs.get(i).map(|t| (t.title.clone(), t.url.clone(), (!on_screen(s, i)).then(|| t.page.snapshot()).flatten()))
+    let Some((title, url, shot)) = S.with_borrow_mut(|s| {
+        let bg = !on_screen(s, i);
+        let t = s.tabs.get_mut(i)?;
+        let shot = bg.then(|| {
+            t.page.snapshot().or_else(|| {
+                if t.shot.is_none() {
+                    t.shot = thumbs::load(&t.url);
+                }
+                t.shot.clone()
+            })
+        });
+        Some((t.title.clone(), t.url.clone(), shot.flatten()))
     }) else {
         return;
     };

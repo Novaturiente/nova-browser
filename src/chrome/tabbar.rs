@@ -983,9 +983,11 @@ impl TabBar {
         let i = &self.0;
         // text pills would hold the narrow bar open at their natural width
         i.profile.set_ellipsize(if collapsed { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None });
-        for l in [&i.profile, &i.keys, &i.dl, &i.mode] {
+        for l in [&i.keys, &i.dl, &i.mode] {
             l.set_max_width_chars(if collapsed { 2 } else { -1 });
         }
+        // the profile name may widen the bar, up to 12 chars
+        i.profile.set_max_width_chars(if collapsed { 12 } else { -1 });
         i.strip.set_collapsed(collapsed);
     }
 

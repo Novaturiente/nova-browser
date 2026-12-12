@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Tab hover previews survive hibernation and restarts: a sleeping tab keeps its
+  last frame, and each window saves small previews to the cache
+  (`~/.cache/novabrowser/thumbs`) on close, so restored tabs show one before they load.
+- Collapsed vertical tab bar shows the profile name (up to 12 characters) instead of
+  cutting it to 2.
+
 ## 0.1.25 (2026-12-11)
 
 - Split view: two tabs share the page area, side by side or stacked, shown as
