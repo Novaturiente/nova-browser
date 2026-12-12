@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.26 (2026-12-12)
 
 - Tab hover previews survive hibernation and restarts: a sleeping tab keeps its
   last frame, and each window saves small previews to the cache
