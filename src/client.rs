@@ -380,6 +380,7 @@ wrap_request_handler! {
                     if apply_user_agent(b, f, r, &url, is_redirect != 0) { return 1; }
                     adblock::on_navigate(b, &url);
                     crate::window::apply_dark(&url);
+                    crate::permissions::sync_media(&url);
                 }
             }
             0

@@ -21,10 +21,12 @@ const PROMPT_BITS: &[(u32, &str, &str)] = &[
     ),
 ];
 const MULTIPLE_DOWNLOADS: u32 = 16384;
+const MIC: &str = "content.media.audio_capture";
+const CAMERA: &str = "content.media.video_capture";
 /// CEF_MEDIA_PERMISSION_* bit -> setting.
 const MEDIA_BITS: &[(u32, &str, &str)] = &[
-    (1, "content.media.audio_capture", "use your microphone"),
-    (2, "content.media.video_capture", "use your camera"),
+    (1, MIC, "use your microphone"),
+    (2, CAMERA, "use your camera"),
     (4, "content.desktop_capture", "capture your screen audio"),
     (8, "content.desktop_capture", "capture your screen"),
 ];
@@ -83,6 +85,37 @@ fn saved(origin: &str, setting: &str) -> Option<bool> {
         });
         s.get(origin)?.get(setting)?.as_bool()
     })
+}
+
+fn media_update(saved: Option<bool>, current: ContentSettingValues) -> Option<ContentSettingValues> {
+    use ContentSettingValues as V;
+    let value = match saved {
+        Some(true) => V::ALLOW,
+        Some(false) => V::BLOCK,
+        None if current == V::ALLOW || current == V::BLOCK => V::DEFAULT,
+        None => return None,
+    };
+    (current != value).then_some(value)
+}
+
+// CEF's media callback opens devices but doesn't update navigator.permissions.
+// Reconcile on navigation too: Chromium persists exceptions across restarts.
+pub fn sync_media(url: &str) {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    let Some(origin) = crate::net::origin(url) else { return };
+    let Some(ctx) = request_context_get_global_context() else { return };
+    let site = CefString::from(origin.as_str());
+    for (setting, kind) in [
+        (MIC, ContentSettingTypes::MEDIASTREAM_MIC),
+        (CAMERA, ContentSettingTypes::MEDIASTREAM_CAMERA),
+    ] {
+        let current = ctx.content_setting(Some(&site), Some(&site), kind);
+        if let Some(value) = media_update(saved(&origin, setting), current) {
+            ctx.set_content_setting(Some(&site), Some(&site), kind, value);
+        }
+    }
 }
 
 fn save(origin: &str, settings: &[&str], allow: bool) {
@@ -381,6 +414,9 @@ pub fn on_key(name: &str) {
     };
     if keep && !p.settings.is_empty() {
         save(&p.origin, &p.settings, allow);
+        if matches!(p.cb, Callback::Media(..)) {
+            sync_media(&p.origin);
+        }
     }
     answer(&p.cb, allow);
     show();
@@ -412,6 +448,17 @@ mod tests {
         assert_eq!(combine(&[Ask, Deny]), Deny);
         assert_eq!(combine(&[Allow, Allow]), Allow);
         assert_eq!(combine(&[]), Allow);
+    }
+
+    #[test]
+    fn only_saved_media_answers_override_ask() {
+        use ContentSettingValues as V;
+        assert_eq!(media_update(Some(true), V::ASK), Some(V::ALLOW));
+        assert_eq!(media_update(Some(false), V::ALLOW), Some(V::BLOCK));
+        assert_eq!(media_update(None, V::ALLOW), Some(V::DEFAULT));
+        assert_eq!(media_update(None, V::BLOCK), Some(V::DEFAULT));
+        assert_eq!(media_update(None, V::ASK), None);
+        assert_eq!(media_update(Some(true), V::ALLOW), None);
     }
 
     #[test]

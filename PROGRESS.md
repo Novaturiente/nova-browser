@@ -5,11 +5,15 @@ session; update before ending one (rules in `AGENTS.md`).
 
 ## Now
 
+- Next check (2026-12-21): confirm saved mic and camera access in live Meet and Zoom calls on the patched build.
+
 - **Phase:** 1–10 done (8/8b/9/10 marked done by user 2026-10-12; not actually run: the one-week daily-driving check, AUR publish — RPC shows no novabrowser package)
 - **Next action:** own CEF built (`~/.local/share/cef-own`, novabrowser built against it in `target-own/`). Passed: 88 tests, smoke, PartitionAlloc exports its own `malloc` (prebuilt imports `__libc_malloc`), H.264+AAC file plays (150/150 frames), idle net-log has no ListAccounts and only the 4 allowlisted components. Speedometer 3.1 (AC, performance profile, cefsimple, 3 runs each): Chrome 31.8, own CEF 26.1–26.5, prebuilt 24.9 → own build +5%, gap to Chrome still ~17%; PartitionAlloc was not the main cause. Open: find the remaining gap (DOM/layout in Blink); User switched the daily binary to the own CEF (2026-10-12): package built with `NOVA_CEF=$HOME/.local/share/cef-own makepkg` in `~/.cache/nova-pkg-own` (smoke passes); 2026-10-12 later: own CEF published as GitHub Release `cef-154.0.34-nova1` (141 MB tar.zst); `packaging/PKGBUILD` downloads it on x86-64-v3 CPUs and falls back to the official prebuilt otherwise (`NOVA_CEF` still overrides). Verified: fresh makepkg downloads + sha256 passes, 88 tests, packaged libcef has PartitionAlloc `malloc`; fallback choice checked by simulating a non-v3 CPU. User-only: `rbw login` + save/update test, package install, Phase 8 week.
 - **Blockers:** none
 
 ## Checklist
+
+- [~] Meet/Zoom: saved mic and camera decisions now reach Chromium (`src/client.rs`, `src/permissions.rs`). Loopback fake devices passed; live calls remain unverified.
 
 Status: `[ ]` todo · `[~]` in progress / partial · `[x]` done · `[-]` dropped.
 Each done item links its evidence (file, commit, or session-log date).
@@ -117,6 +121,8 @@ Numbers match the report in the session. Code-checked by main session: A1–A10 
 
 ## Decisions
 
+- 2026-12-21 — Mirror saved microphone and camera answers on main-frame navigation and Always/Never. The CEF media callback alone leaves `navigator.permissions` at `prompt`. Never persist one-time answers.
+
 Newest first. Settled — don't reopen without new evidence.
 
 - 2026-12-11 — Split view: the active tab is the focused pane, so key routing, hints and commands are unchanged; splits are keyed by tab key and kept adjacent in the tab list (pill halves = pane order). Tab bar button 1 activates on release (was press) so dragging a background tab onto the page splits it with the tab shown.
@@ -197,6 +203,8 @@ Newest first. Settled — don't reopen without new evidence.
 - 2026-10-10 — Core in Rust on CEF (`cef` crate), Alloy style, config.ts, external-tool hooks instead of extensions. GPL-3.0-or-later.
 
 ## Session log
+
+- 2026-12-21 (IST) — Media permission sync: `cargo test --locked` 34 passed, 1 ignored; smoke passed. Loopback CEF fake audio/video returned live tracks while reporting `prompt` before the patch, `granted` after. Verified camera denial, origin isolation and clearing a stale grant. Next: live Meet/Zoom.
 
 Newest first. One entry per session: date, what changed, evidence, what's next.
 
