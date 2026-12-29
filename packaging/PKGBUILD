@@ -50,6 +50,9 @@ build() {
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"  # no build paths in panic messages
   export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$srcdir=/build"  # QuickJS C sources use __FILE__
   CEF_PATH="$(_cef_path)"; export CEF_PATH
+  # cargo 1.101 nests OUT_DIR deeper, so cef-dll-sys no longer copies these to target/release
+  mkdir -p target/release
+  cp -r --reflink=auto "$CEF_PATH"/. target/release/
   cargo build --release --frozen
 }
 
