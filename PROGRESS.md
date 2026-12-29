@@ -13,6 +13,7 @@ session; update before ending one (rules in `AGENTS.md`).
 
 ## Checklist
 
+- [~] YouTube ad-blocker screen (2026-12-29): `src/adblock-resources.json` regenerated from uBlock 72e9dff. Nested iframes no longer expose unpatched `fetch`/`Request` (0.1.27: exposed); 3 videos play logged out, adblock tests 2/2. The screen never reproduced logged out, so the user's logged-in session is unverified. Scriptlets still only update at build time while the filter lists update daily.
 - [~] Meet/Zoom: saved mic and camera decisions now reach Chromium (`src/client.rs`, `src/permissions.rs`). Loopback fake devices passed; live calls remain unverified.
 
 Status: `[ ]` todo · `[~]` in progress / partial · `[x]` done · `[-]` dropped.

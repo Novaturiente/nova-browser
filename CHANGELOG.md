@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ad blocking: bundled uBlock Origin scriptlets updated to 72e9dff (2026-12-27). The
+  October copies let YouTube reach the unpatched `fetch` through nested iframes, a
+  likely cause of its "Ad blockers violate YouTube's Terms of Service" screen.
+
 ## 0.1.27 (2026-12-12)
 
 - Google Drive videos play again with `content.autoplay = false`: clicking play left
