@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.28 (2026-12-29)
 
 - Ad blocking: bundled uBlock Origin scriptlets updated to 72e9dff (2026-12-27). The
   October copies let YouTube reach the unpatched `fetch` through nested iframes, a
   likely cause of its "Ad blockers violate YouTube's Terms of Service" screen.
+- Saved microphone and camera answers now reach Chromium, so sites that check
+  `navigator.permissions` see `granted` or `denied` instead of `prompt`.
 
 ## 0.1.27 (2026-12-12)
 
