@@ -56,8 +56,41 @@ fn enabled(cfg: &config::Config, url: &str) -> bool {
         )
 }
 
+/// Cache key: bump the version when list handling changes, so old engines get rebuilt.
 fn lists_key(cfg: &config::Config) -> String {
-    cfg.list("content.blocking.adblock.lists").join("\n")
+    format!(
+        "v2\n{}",
+        cfg.list("content.blocking.adblock.lists").join("\n")
+    )
+}
+
+/// Drop the `!#if` branches meant for other blockers. adblock-rust reads those lines as
+/// comments, so it would load the Firefox, Safari and mobile rules together with ours.
+fn preprocess(text: &str) -> String {
+    let holds = |token: &str| {
+        let token = token.trim();
+        let name = token.trim_start_matches('!');
+        let ours = matches!(name, "ext_ublock" | "env_chromium" | "cap_user_stylesheet");
+        ours != token.starts_with('!')
+    };
+    let mut stack: Vec<bool> = Vec::new();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        if let Some(cond) = line.strip_prefix("!#if ") {
+            let cond = cond.trim().trim_matches(['(', ')']);
+            stack.push(cond.split("||").any(|c| c.split("&&").all(holds)));
+        } else if line.starts_with("!#else") {
+            if let Some(keep) = stack.last_mut() {
+                *keep = !*keep;
+            }
+        } else if line.starts_with("!#endif") {
+            stack.pop();
+        } else if stack.iter().all(|keep| *keep) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 wrap_task! {
@@ -173,6 +206,7 @@ fn update(verbose: bool) {
                 }
             }
         };
+        let text = preprocess(&text);
         rules += text.lines().count();
         set.add_filter_list(text, ParseOptions::default());
     }
@@ -441,6 +475,15 @@ mod tests {
             "scriptlet resolved from bundled resources"
         );
         assert!(page_script(&e, "https://other.test/").is_none());
+    }
+
+    #[test]
+    fn preprocess_keeps_only_our_branches() {
+        let list = "a\n!#if !env_mv3\nb\n!#if env_firefox\nc\n!#else\nd\n!#endif\n!#endif\n\
+                    !#if cap_html_filtering\ne\n!#if env_chromium\nf\n!#endif\n!#else\ng\n!#endif\n\
+                    !#if env_firefox || env_chromium\nh\n!#endif\n\
+                    !#if env_chromium && env_mobile\ni\n!#endif\nj";
+        assert_eq!(preprocess(list), "a\nb\nd\ng\nh\nj\n");
     }
 
     #[test]

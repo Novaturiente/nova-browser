@@ -13,7 +13,8 @@ session; update before ending one (rules in `AGENTS.md`).
 
 ## Checklist
 
-- [~] YouTube ad-blocker screen (2026-12-29): `src/adblock-resources.json` regenerated from uBlock 72e9dff. Nested iframes no longer expose unpatched `fetch`/`Request` (0.1.27: exposed); 3 videos play logged out, adblock tests 2/2. The screen never reproduced logged out, so the user's logged-in session is unverified. Scriptlets still only update at build time while the filter lists update daily.
+- [x] YouTube ad-blocker screen (2026-12-30, 0.1.29): `preprocess` in `src/adblock.rs` applies `!#if` blocks. With a copy of the signed-in `personal` profile: 0.1.28 blocked 5/5 loads, the fix 0; two videos played 98 s and 128 s on the real display. Open: `!#include` sub-lists (11 of uBlock's `filters.txt`, 1 of `privacy.txt`) are still not fetched.
+- [~] First attempt, not sufficient (2026-12-29, 0.1.28): `src/adblock-resources.json` regenerated from uBlock 72e9dff. Nested iframes no longer expose unpatched `fetch`/`Request` (0.1.27: exposed); 3 videos play logged out, adblock tests 2/2. The screen never reproduced logged out, so the user's logged-in session is unverified. Scriptlets still only update at build time while the filter lists update daily.
 - [~] Meet/Zoom: saved mic and camera decisions now reach Chromium (`src/client.rs`, `src/permissions.rs`). Loopback fake devices passed; live calls remain unverified.
 
 Status: `[ ]` todo · `[~]` in progress / partial · `[x]` done · `[-]` dropped.
@@ -122,6 +123,8 @@ Numbers match the report in the session. Code-checked by main session: A1–A10 
 
 ## Decisions
 
+- 2026-12-30 — Filter lists are evaluated as uBlock Origin on Chromium (`ext_ublock`, `env_chromium`, `cap_user_stylesheet`; everything else false). `lists_key` carries a version: bump it when list handling changes.
+
 - 2026-12-21 — Mirror saved microphone and camera answers on main-frame navigation and Always/Never. The CEF media callback alone leaves `navigator.permissions` at `prompt`. Never persist one-time answers.
 
 Newest first. Settled — don't reopen without new evidence.
@@ -204,6 +207,8 @@ Newest first. Settled — don't reopen without new evidence.
 - 2026-10-10 — Core in Rust on CEF (`cef` crate), Alloy style, config.ts, external-tool hooks instead of extensions. GPL-3.0-or-later.
 
 ## Session log
+
+- 2026-12-30 (IST) — YouTube block screen fixed (0.1.29). Testing trap: under headless labwc YouTube stops every video at 60 s, stock Chrome included, so check playback on a real display and with a signed-in profile.
 
 - 2026-12-21 (IST) — Media permission sync: `cargo test --locked` 34 passed, 1 ignored; smoke passed. Loopback CEF fake audio/video returned live tracks while reporting `prompt` before the patch, `granted` after. Verified camera denial, origin isolation and clearing a stale grant. Next: live Meet/Zoom.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.29 (2026-12-30)
+
+- YouTube: the "Ad blockers violate YouTube's Terms of Service" screen is gone for
+  signed-in sessions. The ad blocker now follows the `!#if` conditions in filter lists;
+  before, it also loaded rules meant only for Firefox, Safari and mobile, and YouTube
+  detected one of them. Filter lists are rebuilt once on the first start.
+
 ## 0.1.28 (2026-12-29)
 
 - Ad blocking: bundled uBlock Origin scriptlets updated to 72e9dff (2026-12-27). The
